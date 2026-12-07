@@ -2,14 +2,17 @@
 
 Phone-first web app for tracking Bovada bets with live scores. Next.js (App Router) on Vercel, Supabase for the database, sign-in and realtime.
 
-**Status: milestone 3 — live scores.**
+**Status: milestone 4, part 1: auto-grading.**
 
 - M1: schema with row-level security, email sign-in (magic link or 6-digit code), importer for the Claude artifact's export.
 - M2: the artifact's screens in React — Daily/Futures switch, date strip (10 days back, 4 ahead), dark scoreboard with day P&L, ticket stubs grouped by tip time, futures cards (record, ranking, odds taken vs now, next game, settle date), season stats (net, record, win rate, ROI, last-14-days bars, net by sport), manual add form (singles, parlays, futures; dedupe by ticket), and Won/Lost/Push controls (tap again to undo) with two-tap delete.
 
 - M3: live scores. A server poller reads ESPN's public scoreboard (every 30 s while a tracked game is live or tips within 15 min, every 15 min otherwise, not at all with no games), writes only changed rows to `games`, and links legs to ESPN games by team name. Phones get scores through Supabase Realtime — they never call ESPN. Each spread/total/moneyline leg shows its margin ("Gonzaga -3.5: covering by 10.5"); legs that can't be matched show **Needs game · pick it** with that day's ESPN games. If ESPN is down, the app keeps the last scores and says how old they are.
 
-Next: milestone 4 (auto-settle on final with undo; screenshot → Claude API).
+- M4 (grading): when a game goes final the poller grades its legs and settles the bet (`settled_by = 'auto'`). Spreads, totals and moneylines are graded; props, futures and quarter lines (−0.25, 2.75) stay for a tap. A parlay loses on its first lost leg; a pushed leg drops out and the parlay pays at the remaining legs' odds (stored in `payout`). **Undo** on an auto-graded ticket reopens it, clears the leg results, and sets `no_auto` so the poller leaves it for a hand grade.
+- Soccer: every league ESPN covers (`soccer/all`). Bets settle on 90 minutes + stoppage, per Bovada's rules: ESPN's score includes extra time, so the 90-minute score is rebuilt from the goal timeline (`away_reg`/`home_reg`), and left for a hand grade when that isn't possible. The moneyline is 3-way: a draw loses, and **Draw** is a pick of its own. Names match without accents, hyphens or FC/CF.
+
+Next: milestone 4, part 2 (screenshot → Claude API).
 
 ## One-time setup
 
@@ -39,7 +42,7 @@ Next: milestone 4 (auto-settle on final with undo; screenshot → Claude API).
 
 ### 2b. Live scores (milestone 3)
 
-1. Run `supabase/migrations/20261128000000_live_scores.sql` in the SQL Editor (after the first migration).
+1. Run `supabase/migrations/20261128000000_live_scores.sql`, then `supabase/migrations/20261207000000_grading.sql`, in the SQL Editor (after the first migration).
 2. Open `supabase/setup/poller-cron.sql`, replace the URL with `https://<your-app>.vercel.app/api/poll` and the secret with your `CRON_SECRET`, and run it. Supabase then calls the poller every 30 seconds; the poller decides when ESPN is actually due.
 3. Check it: `select * from public.poller_state;` should show `last_success` within a minute while games are on. To force one run: `curl -H "Authorization: Bearer $CRON_SECRET" "https://<your-app>.vercel.app/api/poll?force=1"`.
 

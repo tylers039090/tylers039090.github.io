@@ -15,6 +15,9 @@ export interface EspnTeam {
   location: string; // "Gonzaga", "Mississippi State"
   name: string;     // "Bulldogs"
   score: number | null;
+  /** Soccer: goals in the 90 minutes plus stoppage time, which is what bets settle on.
+   *  Other sports: same as score. Null when it can't be worked out (grade by hand). */
+  reg: number | null;
 }
 
 export interface EspnGame {
@@ -24,6 +27,8 @@ export interface EspnGame {
   detail: string;   // "Final", "6:09 - 2nd Half", "11/27 - 11:00 AM EST"
   startAt: string | null;
   url: string | null;
+  /** Soccer match that went to extra time or penalties. */
+  extraTime: boolean;
   away: EspnTeam;
   home: EspnTeam;
 }
@@ -34,9 +39,13 @@ export const POLLED: Partial<Record<Sport, string>> = Object.fromEntries(
 );
 
 export function scoreboardUrl(league: string, ymd: string) {
-  const extra = league === "basketball/mens-college-basketball" ? "&groups=50&limit=400" : "&limit=400";
+  const extra =
+    league === "basketball/mens-college-basketball" ? "&groups=50&limit=400" :
+    isSoccer(league) ? "&limit=1000" : "&limit=400";
   return `https://site.api.espn.com/apis/site/v2/sports/${league}/scoreboard?dates=${ymd.replaceAll("-", "")}${extra}`;
 }
+
+export const isSoccer = (league: string | null | undefined) => !!league?.startsWith("soccer/");
 
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : {});
@@ -54,7 +63,39 @@ function parseTeam(c: Json, state: string): EspnTeam {
     location: str(t.location),
     name: str(t.name),
     score,
+    reg: score,
   };
+}
+
+/** Minute a goal was scored: "74'" → 74, "90'+4'" → 90 (stoppage), "105'" → 105. */
+const minute = (clock: string) => {
+  const m = clock.match(/^(\d+)/);
+  return m ? Number(m[1]) : null;
+};
+
+/**
+ * Soccer bets settle on the score after 90 minutes plus stoppage time, but ESPN's
+ * score includes extra-time goals (not the shootout). When a match went to extra
+ * time, rebuild the 90-minute score from the goal timeline, and only if that
+ * timeline adds up to the final score; otherwise leave it for grading by hand.
+ */
+function soccerRegulation(comp: Json, away: Json, home: Json, a: EspnTeam, h: EspnTeam, extraTime: boolean) {
+  if (!extraTime || a.score == null || h.score == null) return;
+  const side = new Map([[str(obj(away.team).id), "away"], [str(obj(home.team).id), "home"]]);
+  const all = { away: 0, home: 0 };
+  const reg = { away: 0, home: 0 };
+  let ok = true;
+  for (const d of arr(comp.details).map(obj)) {
+    if (d.scoringPlay !== true || d.shootout === true) continue;
+    const s = side.get(str(obj(d.team).id)) as "away" | "home" | undefined;
+    const min = minute(str(obj(d.clock).displayValue));
+    if (!s || min == null) { ok = false; continue; }
+    all[s]++;
+    if (min <= 90) reg[s]++;
+  }
+  const valid = ok && all.away === a.score && all.home === h.score;
+  a.reg = valid ? reg.away : null;
+  h.reg = valid ? reg.home : null;
 }
 
 /** Parse one scoreboard response. Unknown shapes yield an empty list, never an exception. */
@@ -77,6 +118,12 @@ export function parseScoreboard(json: unknown, league: string): EspnGame[] {
     const href = str(link?.href);
     const date = str(e.date) || str(comp.date);
 
+    const name = str(type.name);
+    const extraTime = isSoccer(league) && /EXTRA|AET|PEN|SHOOTOUT|OVERTIME/.test(name);
+    const a = parseTeam(away, state);
+    const h = parseTeam(home, state);
+    if (isSoccer(league)) soccerRegulation(comp, away, home, a, h, extraTime);
+
     out.push({
       id,
       league,
@@ -84,8 +131,9 @@ export function parseScoreboard(json: unknown, league: string): EspnGame[] {
       detail: str(type.shortDetail) || str(type.detail),
       startAt: date && !Number.isNaN(Date.parse(date)) ? new Date(date).toISOString() : null,
       url: href.startsWith("https://www.espn.com/") ? href : null,
-      away: parseTeam(away, state),
-      home: parseTeam(home, state),
+      extraTime,
+      away: a,
+      home: h,
     });
   }
   return out;
@@ -125,6 +173,9 @@ export function toGameRow(g: EspnGame) {
     detail: g.detail,
     start_at: g.startAt,
     espn_url: g.url,
+    away_reg: g.away.reg,
+    home_reg: g.home.reg,
+    extra_time: g.extraTime,
   };
 }
 

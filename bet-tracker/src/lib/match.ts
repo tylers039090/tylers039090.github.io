@@ -30,17 +30,33 @@ const ALIASES: Record<string, string> = {
   "nevada las vegas": "unlv",
   "virginia commonwealth": "vcu",
   "pittsburgh": "pitt",
+  // Soccer
+  "bayern munchen": "bayern munich",
+  "sporting lisbon": "sporting cp",
+  "man utd": "manchester united",
+  "man united": "manchester united",
+  "man city": "manchester city",
+  "psg": "paris saint germain",
+  "inter": "internazionale",
+  "inter milan": "internazionale",
 };
 const GENERIC = new Set(["state", "saint", "st", "university", "college", "of", "the"]);
+/** Club-type prefixes/suffixes that books and ESPN add or drop ("FC", "Club América"). */
+const CLUB = new Set(["fc", "cf", "afc", "sc", "club", "cd", "ud", "sd", "fk", "sk", "sv", "if", "bk", "ac"]);
 
 export function canon(s: string | null | undefined): string {
   let t = (s ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "") // Atlético → atletico
     .toLowerCase()
-    .replace(/[()]/g, " ")
+    .replace(/[()\-/]/g, " ")          // Paris Saint-Germain → paris saint germain
     .replace(/[.'’]/g, "")
     .replace(/\s+/g, " ")
     .trim();
   const parts = t.split(" ");
+  // "FC Barcelona", "Club América", "Inter Miami CF" → the club's own name.
+  while (parts.length >= 2 && CLUB.has(parts[0])) parts.shift();
+  while (parts.length >= 2 && CLUB.has(parts[parts.length - 1])) parts.pop();
   // "Saint Mary's CA" → "saint marys"; keep single words like "Ohio".
   if (parts.length >= 2 && STATES.has(parts[parts.length - 1])) parts.pop();
   // "Mississippi St" → "mississippi state"

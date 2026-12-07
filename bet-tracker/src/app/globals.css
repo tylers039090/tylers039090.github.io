@@ -168,6 +168,8 @@ section { padding: 26px 0; }
 .pill.won.on { background: var(--win); color: #fff; border-color: var(--win); }
 .pill.lost.on { background: var(--loss); color: #fff; border-color: var(--loss); }
 .pill.push.on { background: var(--push); color: #fff; border-color: var(--push); }
+.auto-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
+.pill.undo { min-height: 36px; padding: 0 14px; }
 .pill.del { margin-left: auto; color: var(--mute); border-color: transparent; }
 
 .empty { background: var(--panel); border: 1px dashed var(--line); border-radius: 16px; padding: 22px; color: var(--mute); }

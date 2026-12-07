@@ -75,11 +75,11 @@ export function winAmount(stake: number, odds: number) {
   return Math.round(v * 100) / 100;
 }
 
-/** Net result of a bet: +to_win, −stake, cashout payout − stake, else 0. */
+/** Net result of a bet: +to_win (or payout − stake for a parlay with a push), −stake, cashout payout − stake, else 0. */
 export function betNet(b: { status: string; stake: number; to_win: number; payout: number | null }) {
   switch (b.status) {
     case "won":
-      return Number(b.to_win);
+      return b.payout != null ? Number(b.payout) - Number(b.stake) : Number(b.to_win);
     case "lost":
       return -Number(b.stake);
     case "cashout":

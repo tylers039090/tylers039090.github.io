@@ -100,6 +100,15 @@ export function Ticket({
         </ul>
       )}
 
+      {bet.settled_by === "auto" && !open && (
+        <div className="auto-note">
+          <span className="meta">Graded from the final score</span>
+          <button type="button" className="pill undo" disabled={busy} onClick={() => onSet("open")}>
+            Undo
+          </button>
+        </div>
+      )}
+
       <Controls status={bet.status} choices={CHOICES} busy={busy} onSet={onSet} onDelete={onDelete} />
     </article>
   );

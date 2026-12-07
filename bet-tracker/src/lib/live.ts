@@ -9,6 +9,7 @@ import {
   type EspnGame,
 } from "./scoreboard";
 import { matchGame, matchTeam } from "./match";
+import { gradeBet, gradeLeg, type GradeGame, type GradeLeg } from "./grade";
 import { localYmd, shiftYmd } from "./format";
 import type { Sport } from "./types";
 
@@ -164,12 +165,85 @@ export interface PollResult {
   fetched: number;
   changed: number;
   linked: number;
-  final: string[];   // games that went final this run (milestone 4 grades these)
+  final: string[];   // games that went final this run
+  settled: string[]; // bets auto-graded this run
   errors: string[];
 }
 
-/** One poller tick. Decides whether ESPN is due, fetches, writes changed games, links legs. */
+/** One poller tick: scores, then grading of anything whose games are final. */
 export async function runPoll(admin: Admin, opts: { now?: Date; force?: boolean; fetcher?: Fetch } = {}): Promise<PollResult> {
+  const r = await pollScores(admin, opts);
+  const s = await settleBets(admin);
+  return { ...r, settled: s.settled, errors: [...r.errors, ...s.errors] };
+}
+
+// ── Auto-settle ──────────────────────────────────────────────────────────
+
+interface SettleLeg extends GradeLeg {
+  id: string;
+  odds: number | null;
+  result: "won" | "lost" | "push" | null;
+  game_id: string | null;
+}
+interface SettleBet {
+  id: string;
+  type: "single" | "parlay";
+  stake: number;
+  no_auto: boolean | null;
+  legs: SettleLeg[];
+}
+
+/**
+ * Grade the legs of open bets whose games are final, then settle the bets that
+ * are decided. Bets reopened by hand after an auto-grade (no_auto) are skipped,
+ * and results already set on a leg are never overwritten.
+ */
+export async function settleBets(admin: Admin, opts: { betId?: string } = {}) {
+  const settled: string[] = [];
+  const errors: string[] = [];
+  let q = admin
+    .from("bets")
+    .select("id, type, stake, no_auto, legs(id, pick, market, team, line, away, home, odds, result, game_id)")
+    .eq("status", "open")
+    .eq("is_future", false);
+  if (opts.betId) q = q.eq("id", opts.betId);
+  const { data, error } = await q;
+  if (error) return { settled, errors: [`settle: ${error.message}`] };
+  const bets = ((data ?? []) as unknown as SettleBet[]).filter((b) => !b.no_auto);
+
+  const ids = [...new Set(bets.flatMap((b) => b.legs.filter((l) => !l.result && isEspnId(l.game_id)).map((l) => l.game_id!)))];
+  if (!ids.length) return { settled, errors };
+  const { data: games } = await admin.from("games").select("*").in("id", ids);
+  const final = new Map(((games ?? []) as (GradeGame & { id: string })[]).filter((g) => g.state === "post").map((g) => [g.id, g]));
+  if (!final.size) return { settled, errors };
+
+  for (const bet of bets) {
+    const legs = bet.legs.map((l) => {
+      const fresh = l.result ? null : gradeLeg(l, l.game_id ? final.get(l.game_id) : null);
+      return { ...l, fresh, result: l.result ?? fresh };
+    });
+    if (!legs.some((l) => l.fresh)) continue;
+
+    let ok = true;
+    for (const l of legs.filter((x) => x.fresh)) {
+      const { error: e } = await admin.from("legs").update({ result: l.fresh }).eq("id", l.id).is("result", null);
+      if (e) { ok = false; errors.push(`grade leg ${l.id}: ${e.message}`); }
+    }
+    const grade = ok ? gradeBet({ type: bet.type, stake: Number(bet.stake), legs }) : null;
+    if (!grade) continue;
+    const { error: e } = await admin
+      .from("bets")
+      .update({ status: grade.status, payout: grade.payout, settled_by: "auto" })
+      .eq("id", bet.id)
+      .eq("status", "open");
+    if (e) errors.push(`settle bet ${bet.id}: ${e.message}`);
+    else settled.push(bet.id);
+  }
+  return { settled, errors };
+}
+
+/** Fetch scores if ESPN is due, write changed games, link legs and futures. */
+async function pollScores(admin: Admin, opts: { now?: Date; force?: boolean; fetcher?: Fetch } = {}): Promise<Omit<PollResult, "settled">> {
   const now = opts.now ?? new Date();
   const t = now.getTime();
   const today = localYmd(now);

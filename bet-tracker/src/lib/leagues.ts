@@ -8,6 +8,8 @@ export const ESPN_LEAGUE: Partial<Record<Sport, string>> = {
   NCAAB: "basketball/mens-college-basketball",
   NHL: "hockey/nhl",
   MLB: "baseball/mlb",
+  // Every league ESPN covers, in one feed: EPL, La Liga, Champions League, MLS, Liga MX, cups...
+  Soccer: "soccer/all",
   Golf: "golf/pga",
 };
 

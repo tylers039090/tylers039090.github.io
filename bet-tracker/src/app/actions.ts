@@ -6,7 +6,7 @@ import { toSport } from "@/lib/leagues";
 import { parsePick } from "@/lib/pick";
 import { fmtTime, winAmount, zonedToIso } from "@/lib/format";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { linkBet } from "@/lib/live";
+import { linkBet, settleBets } from "@/lib/live";
 import { espnDates, fetchScoreboard, POLLED, toGameRow, type EspnGame } from "@/lib/scoreboard";
 import type { Bet, BetStatus, Sport } from "@/lib/types";
 
@@ -26,25 +26,36 @@ async function loadBet(supabase: Awaited<ReturnType<typeof createClient>>, id: s
   return normalizeBet(data);
 }
 
-/** Won / lost / push by hand; the same status again returns the bet to open. */
+/**
+ * Won / lost / push by hand; the same status again returns the bet to open.
+ * Reopening an auto-graded bet is the undo: its leg results are cleared and the
+ * poller leaves it alone from then on, so a hand grade sticks.
+ */
 export async function setStatus(id: string, status: BetStatus): Promise<Result<Bet>> {
   try {
     if (!["open", "won", "lost", "push"].includes(status)) return { ok: false, error: "Unknown status." };
     const { supabase } = await signedIn();
     const open = status === "open";
+    const before = await loadBet(supabase, id);
+    const undoAuto = open && before.settled_by === "auto";
     const { error } = await supabase
       .from("bets")
-      .update({ status, settled_by: open ? null : "manual", payout: null })
+      .update({
+        status,
+        settled_by: open ? null : "manual",
+        payout: null,
+        ...(undoAuto ? { no_auto: true } : {}),
+      })
       .eq("id", id);
     if (error) return { ok: false, error: error.message };
 
-    // A single's leg mirrors the bet, so grading and undo stay consistent.
-    const bet = await loadBet(supabase, id);
-    if (bet.type === "single" && bet.legs[0]) {
-      await supabase.from("legs").update({ result: open ? null : status }).eq("id", bet.legs[0].id);
-      bet.legs[0].result = open ? null : (status as "won" | "lost" | "push");
+    if (undoAuto) {
+      await supabase.from("legs").update({ result: null }).eq("bet_id", id);
+    } else if (before.type === "single" && before.legs[0]) {
+      // A single's leg mirrors the bet, so grading and undo stay consistent.
+      await supabase.from("legs").update({ result: open ? null : status }).eq("id", before.legs[0].id);
     }
-    return { ok: true, data: bet };
+    return { ok: true, data: await loadBet(supabase, id) };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Could not save." };
   }
@@ -153,7 +164,11 @@ export async function addBet(input: ManualBet): Promise<Result<Bet>> {
     }
     // Link legs to their ESPN games now, so the score shows right away.
     const admin = createAdminClient();
-    if (admin && !isFuture) await linkBet(admin, row.id).catch(() => 0);
+    if (admin && !isFuture) {
+      await linkBet(admin, row.id).catch(() => 0);
+      // Entered after the game ended: grade it now.
+      await settleBets(admin, { betId: row.id }).catch(() => null);
+    }
     return { ok: true, data: await loadBet(supabase, row.id) };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Could not save." };
@@ -229,6 +244,7 @@ export async function linkLeg(legId: string, gameId: string): Promise<Result<Bet
     if (gErr) return { ok: false, error: gErr.message };
     const { error } = await supabase.from("legs").update({ game_id: game.id, start_at: game.startAt }).eq("id", legId);
     if (error) return { ok: false, error: error.message };
+    await settleBets(admin, { betId: leg.bet_id }).catch(() => null);
     return { ok: true, data: await loadBet(supabase, leg.bet_id) };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Couldn't link the game." };

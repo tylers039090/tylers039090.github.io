@@ -18,6 +18,10 @@ export interface Game {
   start_at: string | null;
   espn_url: string | null;
   updated_at: string | null;
+  /** Soccer 90-minute score (bets settle on it); same as the score elsewhere. */
+  away_reg?: number | null;
+  home_reg?: number | null;
+  extra_time?: boolean | null;
 }
 
 export interface Leg {
@@ -71,6 +75,8 @@ export interface Bet {
   status: BetStatus;
   payout: number | null;
   settled_by: "auto" | "manual" | null;
+  /** Reopened after an auto-grade: the poller leaves it for a hand grade. */
+  no_auto?: boolean;
   is_future: boolean;
   source: "screenshot" | "manual" | null;
   created_at: string;
