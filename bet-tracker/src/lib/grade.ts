@@ -4,6 +4,7 @@
  * for a tap by hand: props, futures, quarter lines, unknown sides.
  */
 import { pickedSide } from "./match";
+import { legKind } from "./pick";
 import { isSoccer } from "./scoreboard";
 import type { GameScore } from "./cover";
 import type { LegResult } from "./types";
@@ -48,7 +49,7 @@ export function gradeLeg(leg: GradeLeg, game: GradeGame | null | undefined): Leg
   const sc = settleScore(game);
   if (!sc) return null;
   const soccer = isSoccer(game.league);
-  const market = (leg.market ?? "").toLowerCase();
+  const market = legKind(leg);
 
   if (market === "total" || leg.team === "Over" || leg.team === "Under") {
     if (leg.line == null || quarter(leg.line) || (leg.team !== "Over" && leg.team !== "Under")) return null;
@@ -56,7 +57,7 @@ export function gradeLeg(leg: GradeLeg, game: GradeGame | null | undefined): Leg
     return fromMargin(leg.team === "Over" ? total - leg.line : leg.line - total);
   }
 
-  const dnb = market.includes("draw no bet");
+  const dnb = market === "dnb";
   if (market !== "spread" && market !== "moneyline" && !dnb) return null;
 
   if (isDrawPick(leg.team)) {

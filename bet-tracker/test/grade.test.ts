@@ -114,6 +114,34 @@ test("bet grading: singles, parlays, and a parlay with a pushed leg pays at the 
   assert.equal(gradeBet({ type: "parlay", stake: 10, legs: [L("won", null), L("push")] }), null, "no leg odds: grade by hand");
 });
 
+test("Real Betis spreads that land on the number push, however the line is written", () => {
+  // ESPN: Real Betis 6, Atlético Madrid 5 (Dec 6); Como 0, Real Betis 0 (Dec 9).
+  const atm = { league: SOCCER, away: "Real Betis", home: "Atlético Madrid", away_short: "Betis", home_short: "Atlético", away_score: 6, home_score: 5, state: "post" as const };
+  const como = { league: SOCCER, away: "Como", home: "Real Betis", away_short: "Como", home_short: "Betis", away_score: 0, home_score: 0, state: "post" as const };
+  for (const [pick, market] of [
+    ["Real Betis -1", "Spread"], ["Real Betis -1.0", "Spread"], ["Real Betis (-1)", "Spread"],
+    ["Real Betis −1", "Spread"], ["Betis -1", "Spread"], ["Real Betis -1 (Asian Handicap)", "Spread"],
+    ["Real Betis -1 (+105)", "Spread"], ["Real Betis -1", "Asian Handicap"], ["Real Betis -1", "Handicap"],
+    ["Atletico Madrid +1", "Spread"], ["Real Betis -1", ""],
+  ]) {
+    assert.equal(gradeLeg(leg(pick, market, "Real Betis", "Atletico Madrid"), atm), "push", `${pick} [${market}]`);
+  }
+  for (const pick of ["Real Betis 0", "Real Betis 0.0", "Real Betis (0)", "Real Betis +0", "Real Betis PK", "Como 0"]) {
+    assert.equal(gradeLeg(leg(pick, "Spread", "Como", "Real Betis"), como), "push", pick);
+  }
+  assert.equal(cover(leg("Real Betis (-1)", "Spread", "Real Betis", "Atletico Madrid"), atm)!.text, "Real Betis (-1): push");
+  assert.equal(gradeLeg(leg("Real Betis -1.5", "Spread", "Real Betis", "Atletico Madrid"), atm), "lost");
+  assert.equal(gradeLeg(leg("Real Betis -0.5", "Spread", "Real Betis", "Atletico Madrid"), atm), "won");
+  assert.equal(gradeLeg(leg("Real Betis -1", "3-Way Handicap", "Real Betis", "Atletico Madrid"), atm), null, "3-way handicap: by hand");
+});
+
+test("pick parsing keeps numbers that belong to names", () => {
+  assert.deepEqual(parsePick("Schalke 04", "Moneyline"), { team: "Schalke 04", line: null });
+  assert.deepEqual(parsePick("Hannover 96 +1", "Spread"), { team: "Hannover 96", line: 1 });
+  assert.deepEqual(parsePick("Kansas ML (-150)", "Moneyline"), { team: "Kansas", line: null });
+  assert.deepEqual(parsePick("Over 2.5 (+110)", "Total"), { team: "Over", line: 2.5 });
+});
+
 // ── auto-settle ──────────────────────────────────────────────────────────
 
 function seed(): Tables {

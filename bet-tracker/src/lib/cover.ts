@@ -1,6 +1,7 @@
 import { pickedSide, type StoredGame } from "./match";
 import { isDrawPick, settleScore, type GradeGame } from "./grade";
 import { isSoccer } from "./scoreboard";
+import { legKind } from "./pick";
 
 export interface CoverInput {
   pick: string;
@@ -41,7 +42,7 @@ export function cover(leg: CoverInput, game: GradeGame | null | undefined): Cove
   const final = game.state === "post";
   const soccer = isSoccer(game.league);
   const et = soccer && !!game.extra_time;
-  const market = (leg.market ?? "").toLowerCase();
+  const market = legKind(leg);
   const tone = (m: number): Cover["tone"] => (m > 0 ? "pos" : m < 0 ? "neg" : "");
 
   if (market === "total" || leg.team === "Over" || leg.team === "Under") {
